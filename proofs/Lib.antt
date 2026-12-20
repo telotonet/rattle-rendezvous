@@ -1,0 +1,168 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.rendezvous.specs use Member, Outranks, pick_from, remove, replaces, weight
+use Rattle.rendezvous.specs as specs
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+bool_cases : (x : Bool) → (x ≡ true) ⊎ (x ≡ false)
+bool_cases true = inl refl
+bool_cases false = inr refl
+
+-- The order on nodes: reflexive, transitive and antisymmetric.
+outranks_refl : (k a : ℕ) → Outranks k a a
+outranks_refl k a = inr (refl, omega)
+
+outranks_trans : (k a b c : ℕ) → Outranks k a b → Outranks k b c → Outranks k a c
+outranks_trans k a b c ab bc = elim ab [
+  inl lt1 ↦ elim bc [ inl lt2 ↦ inl omega | inr eq2 ↦ inl omega ]
+  | inr eq1 ↦ elim bc [ inl lt3 ↦ inl omega | inr eq3 ↦ inr (eq3.0 ∙ eq1.0, omega) ]
+]
+
+pub outranks_antisym : (k a b : ℕ) → Outranks k a b → Outranks k b a → a ≡ b
+outranks_antisym k a b ab ba = elim ab [
+  inl lt1 ↦ elim ba [ inl lt2 ↦ absurd omega | inr eq2 ↦ absurd omega ]
+  | inr eq1 ↦ elim ba [ inl lt3 ↦ absurd omega | inr eq3 ↦ omega ]
+]
+
+replaces_true : (k b n : ℕ) → replaces k b n ≡ true → Outranks k n b
+replaces_true k b n h =
+  let c : (weight k b < weight k n) ⊎ (weight k n ≤ weight k b) = omega in
+  elim c [ inl lt ↦ inl lt | inr ge ↦ inr (grind, grind) ]
+
+replaces_false : (k b n : ℕ) → replaces k b n ≡ false → Outranks k b n
+replaces_false k b n h =
+  let c : (weight k n < weight k b) ⊎ (weight k b ≤ weight k n) = omega in
+  elim c [ inl lt ↦ inl lt | inr ge ↦ inr (grind, grind) ]
+
+-- One step of the scan outranks the best so far, and the node it looked at.
+step_best : (k b n : ℕ) → Outranks k (cond (replaces k b n) n b) b
+step_best k b n = elim (bool_cases (replaces k b n)) [
+  inl t ↦ subst (λ x. Outranks k (cond x n b) b) (sym t) (replaces_true k b n t)
+  | inr f ↦ subst (λ x. Outranks k (cond x n b) b) (sym f) (outranks_refl k b)
+]
+
+step_new : (k b n : ℕ) → Outranks k (cond (replaces k b n) n b) n
+step_new k b n = elim (bool_cases (replaces k b n)) [
+  inl t ↦ subst (λ x. Outranks k (cond x n b) n) (sym t) (outranks_refl k n)
+  | inr f ↦ subst (λ x. Outranks k (cond x n b) n) (sym f) (replaces_false k b n f)
+]
+
+step_is : (k b n : ℕ) → (cond (replaces k b n) n b ≡ n) ⊎ (cond (replaces k b n) n b ≡ b)
+step_is k b n = elim (bool_cases (replaces k b n)) [
+  inl t ↦ inl (ap (λ x. cond x n b) t)
+  | inr f ↦ inr (ap (λ x. cond x n b) f)
+]
+
+pick_best : (k b : ℕ) (ns : List ℕ) → Outranks k (pick_from k b ns) b
+pick_best k b [] = outranks_refl k b
+pick_best k b (n ∷ ns) =
+  outranks_trans k _ _ b (pick_best k (cond (replaces k b n) n b) ns) (step_best k b n)
+
+pick_members : (k b : ℕ) (ns : List ℕ) (m : ℕ) → Member ns m → Outranks k (pick_from k b ns) m
+pick_members k b [] m h = absurd h
+pick_members k b (n ∷ ns) m h = elim h [
+  inl e ↦ outranks_trans k _ _ m (pick_best k (cond (replaces k b n) n b) ns)
+      (subst (λ x. Outranks k (cond (replaces k b n) n b) x) e (step_new k b n))
+  | inr hm ↦ pick_members k (cond (replaces k b n) n b) ns m hm
+]
+
+pick_is : (k b : ℕ) (ns : List ℕ) → (pick_from k b ns ≡ b) ⊎ Member ns (pick_from k b ns)
+pick_is k b [] = inl refl
+pick_is k b (n ∷ ns) = elim (pick_is k (cond (replaces k b n) n b) ns) [
+  inl e ↦ elim (step_is k b n) [ inl isn ↦ inr (inl (sym (e ∙ isn))) | inr isb ↦ inl (e ∙ isb) ]
+  | inr h ↦ inr (inr h)
+]
+
+-- The chosen node is one of the nodes.
+pub choose_member : (k : ℕ) (xs : List ℕ) (n : ℕ) → specs.choose k xs ≡ Some n → Member xs n
+choose_member k [] n e = absurd cc
+choose_member k (x ∷ xs) n e =
+  let p : pick_from k x xs ≡ n = cc in
+  elim (pick_is k x xs) [ inl isx ↦ inl (sym isx ∙ p) | inr h ↦ inr (subst (λ y. Member xs y) p h) ]
+
+-- The chosen node outranks every node.
+pub choose_highest : (k : ℕ) (xs : List ℕ) (n m : ℕ) → specs.choose k xs ≡ Some n → Member xs m
+    → Outranks k n m
+choose_highest k [] n m e h = absurd h
+choose_highest k (x ∷ xs) n m e h =
+  let p : pick_from k x xs ≡ n = cc in
+  subst (λ y. Outranks k y m) p (elim h [
+    inl isx ↦ subst (λ z. Outranks k (pick_from k x xs) z) isx (pick_best k x xs)
+    | inr hm ↦ pick_members k x xs m hm
+  ])
+
+-- Order independence: lists with the same members (in any order, with any repeats) get
+-- the same choice.
+pub choose_same_members : (k : ℕ) (xs ys : List ℕ)
+    → ((n : ℕ) → Member xs n → Member ys n) → ((n : ℕ) → Member ys n → Member xs n)
+    → specs.choose k xs ≡ specs.choose k ys
+choose_same_members k [] [] to from = refl
+choose_same_members k [] (y ∷ ys) to from = absurd (from y (inl refl))
+choose_same_members k (x ∷ xs) [] to from = absurd (to x (inl refl))
+choose_same_members k (x ∷ xs) (y ∷ ys) to from =
+  let a : ℕ = pick_from k x xs in
+  let b : ℕ = pick_from k y ys in
+  let a_in : Member (x ∷ xs) a = choose_member k (x ∷ xs) a refl in
+  let b_in : Member (y ∷ ys) b = choose_member k (y ∷ ys) b refl in
+  let ab : Outranks k a b = choose_highest k (x ∷ xs) a b refl (from b b_in) in
+  let ba : Outranks k b a = choose_highest k (y ∷ ys) b a refl (to a a_in) in
+  ap (λ z. Some z) (outranks_antisym k a b ab ba)
+
+-- Minimal disruption: a sublist that still has the chosen node keeps that choice.
+pub choose_sublist : (k : ℕ) (xs ys : List ℕ) (n : ℕ)
+    → ((m : ℕ) → Member ys m → Member xs m)
+    → specs.choose k xs ≡ Some n → Member ys n → specs.choose k ys ≡ Some n
+choose_sublist k xs [] n sub e h = absurd h
+choose_sublist k xs (y ∷ ys) n sub e h =
+  let b : ℕ = pick_from k y ys in
+  let b_in : Member (y ∷ ys) b = choose_member k (y ∷ ys) b refl in
+  let bn : Outranks k b n = choose_highest k (y ∷ ys) b n refl h in
+  let nb : Outranks k n b = choose_highest k xs n b e (sub b b_in) in
+  ap (λ z. Some z) (outranks_antisym k b n bn nb)
+
+remove_sub : (node : ℕ) (xs : List ℕ) (m : ℕ) → Member (remove node xs) m → Member xs m
+remove_sub node [] m h = h
+remove_sub node (x ∷ xs) m h = elim (bool_cases (eqb x node)) [
+  inl t ↦ inr (remove_sub node xs m
+      (subst (λ c. Member (cond c (remove node xs) (x ∷ remove node xs)) m) t h))
+  | inr f ↦ elim (subst (λ c. Member (cond c (remove node xs) (x ∷ remove node xs)) m) f h) [
+      inl e ↦ inl e
+      | inr h2 ↦ inr (remove_sub node xs m h2)
+    ]
+]
+
+remove_keeps : (node : ℕ) (xs : List ℕ) (m : ℕ) → Member xs m → node ≢ m → Member (remove node xs) m
+remove_keeps node [] m h ne = h
+remove_keeps node (x ∷ xs) m h ne = elim (bool_cases (eqb x node)) [
+  inl t ↦ subst (λ c. Member (cond c (remove node xs) (x ∷ remove node xs)) m) (sym t) (elim h [
+      inl e ↦ absurd (ne (let xn : x ≡ node = grind in sym xn ∙ e))
+      | inr h2 ↦ remove_keeps node xs m h2 ne
+    ])
+  | inr f ↦ subst (λ c. Member (cond c (remove node xs) (x ∷ remove node xs)) m) (sym f) (elim h [
+      inl e ↦ inl e
+      | inr h2 ↦ inr (remove_keeps node xs m h2 ne)
+    ])
+]
+
+-- Minimal disruption: removing a node that was not chosen does not change the choice.
+pub choose_remove_other : (k : ℕ) (xs : List ℕ) (n node : ℕ)
+    → specs.choose k xs ≡ Some n → node ≢ n → specs.choose k (remove node xs) ≡ Some n
+choose_remove_other k xs n node e ne =
+  choose_sublist k xs (remove node xs) n (remove_sub node xs) e
+    (remove_keeps node xs n (choose_member k xs n e) ne)
+
+pub ruleset default_tactic = (auto, choose_member, choose_highest)

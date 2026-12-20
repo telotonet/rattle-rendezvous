@@ -1,0 +1,56 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+
+-- 64-bit FNV-1a over a list of bytes, starting from the hash `h`.
+abbrev pub fnv_from : ℕ → List ℕ → ℕ
+fnv_from h [] = h
+fnv_from h (b ∷ bs) = fnv_from (bit_xor h b * 1099511628211 % 2 ^ 64) bs
+
+-- 64-bit FNV-1a of a key.
+abbrev pub fnv : List ℕ → ℕ
+fnv key = fnv_from 14695981039346656037 key
+
+-- The steps of the SplitMix64 finalizer.
+abbrev pub shift_mul : ℕ → ℕ → ℕ → ℕ
+shift_mul k c z = bit_xor z (z / 2 ^ k) * c % 2 ^ 64
+
+abbrev pub mix : ℕ → ℕ
+mix x = let z = (x + 11400714819323198485) % 2 ^ 64 in
+  let z2 = shift_mul 27 10723151780598845931 (shift_mul 30 13787848793156543929 z) in
+  bit_xor z2 (z2 / 2 ^ 31)
+
+-- The weight of `node` for `key`.
+abbrev pub weight : ℕ → ℕ → ℕ
+weight key node = mix (bit_xor key (mix node))
+
+-- `a` ranks at least as high as `b` for `key`: by weight, then by id.
+abbrev pub Outranks : ℕ → ℕ → ℕ → Type 0
+Outranks key a b = (weight key b < weight key a) ⊎ ((weight key b ≡ weight key a) × (b ≤ a))
+
+-- Whether `n` ranks strictly higher than `best` for `key`.
+abbrev pub replaces : ℕ → ℕ → ℕ → Bool
+replaces key best n =
+  ltb (weight key best) (weight key n) || (eqb (weight key n) (weight key best) && ltb best n)
+
+-- The highest ranked of `best` and the nodes in the list.
+abbrev pub pick_from : ℕ → ℕ → List ℕ → ℕ
+pick_from key best [] = best
+pick_from key best (n ∷ ns) = pick_from key (cond (replaces key best n) n best) ns
+
+-- The node that rendezvous hashing chooses for `key`, if there is any node.
+abbrev pub choose : ℕ → List ℕ → Option ℕ
+choose key [] = None
+choose key (n ∷ ns) = Some (pick_from key n ns)
+
+-- `n` is one of the nodes.
+abbrev pub Member : List ℕ → ℕ → Type 0
+Member [] n = ⊥
+Member (x ∷ xs) n = (x ≡ n) ⊎ Member xs n
+
+-- The list without any copy of `node`.
+abbrev pub remove : ℕ → List ℕ → List ℕ
+remove node [] = []
+remove node (x ∷ xs) = cond (eqb x node) (remove node xs) (x ∷ remove node xs)

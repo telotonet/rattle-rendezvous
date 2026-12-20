@@ -1,0 +1,3 @@
+module(name = "rattle_rendezvous")
+
+bazel_dep(name = "rattle")

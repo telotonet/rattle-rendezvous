@@ -1,0 +1,106 @@
+#![targets("x86_64-linux")]
+
+//! Rendezvous (highest random weight) hashing: picks the node for a key.
+//!
+//! Each node gets a weight for the key from SplitMix64, and the node with the highest
+//! weight wins, ties going to the larger node id. The contracts prove that the choice is
+//! one of the nodes and outranks every other node, so it depends only on the set of nodes.
+
+const OFFSET: u64 = 14695981039346656037;
+const PRIME: u64 = 1099511628211;
+
+/// The 64-bit FNV-1a hash of `key`.
+#[total]
+pub fn fnv1a(key: &[u8]) -> u64
+    ensures { result ≡ specs.fnv key.now }
+{
+    let mut h: u64 = OFFSET;
+    for &b in key {
+        h = (h ^ (b as u64)).wrapping_mul(PRIME);
+    }
+    h
+}
+
+/// The SplitMix64 mixing function.
+#[total]
+pub fn mix(x: u64) -> u64
+    ensures { result ≡ specs.mix x }
+{
+    let z = x.wrapping_add(0x9e3779b97f4a7c15);
+    let z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    let z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+    z ^ (z >> 31)
+}
+
+/// The weight of `node` for a key whose hash is `key`.
+#[total]
+pub fn weight(key: u64, node: u64) -> u64
+    ensures { result ≡ specs.weight key node }
+{
+    mix(key ^ mix(node))
+}
+
+/// The node for a key whose hash is `key`: the one with the highest weight, ties going
+/// to the larger id. `None` if there are no nodes.
+#[total]
+pub fn choose(key: u64, nodes: &[u64]) -> Option<u64>
+    ensures exact { result ≡ specs.choose key nodes.now }
+    ensures none { result ≡ None → nodes.now ≡ [] }
+    ensures member { (n : ℕ) → result ≡ Some n → specs.Member nodes.now n }
+    ensures highest {
+        (n other : ℕ) → result ≡ Some n → specs.Member nodes.now other → specs.Outranks key n other
+    }
+{
+    if nodes.len() == 0 {
+        return None;
+    }
+    let mut best = nodes[0];
+    let mut best_weight = weight(key, best);
+    for &n in nodes {
+        let w = weight(key, n);
+        if best_weight < w || (w == best_weight && best < n) {
+            best = n;
+            best_weight = w;
+        }
+    }
+    Some(best)
+}
+
+/// The node for a byte-string key, hashed with FNV-1a.
+#[total]
+pub fn choose_for(key: &[u8], nodes: &[u64]) -> Option<u64>
+    ensures exact { result ≡ specs.choose (specs.fnv key.now) nodes.now }
+    ensures none { result ≡ None → nodes.now ≡ [] }
+    ensures member { (n : ℕ) → result ≡ Some n → specs.Member nodes.now n }
+    ensures highest {
+        (n other : ℕ) → result ≡ Some n → specs.Member nodes.now other
+        → specs.Outranks (specs.fnv key.now) n other
+    }
+{
+    choose(fnv1a(key), nodes)
+}
+
+#[test]
+#[total]
+fn known_vectors() {
+    assert!(mix(0) == 0xe220a8397b1dcdaf);
+    assert!(mix(1) == 0x910a2dec89025cc1);
+    assert!(fnv1a(b"a") == 0xaf63dc4c8601ec8c);
+}
+
+#[test]
+#[total]
+fn chooses_the_heaviest() {
+    assert!(choose(1, &[1, 2, 3, 4, 5]) == Some(3));
+    assert!(choose(1, &[5, 4, 3, 2, 1]) == Some(3));
+    assert!(choose(42, &[1, 2, 3, 4, 5]) == Some(5));
+    assert!(choose(7, &[]) == None);
+}
+
+#[test]
+#[total]
+fn choices_after_removals() {
+    assert!(choose(1, &[1, 2, 4, 5]) == Some(1));
+    assert!(choose(1, &[2, 3, 5]) == Some(3));
+    assert!(choose(42, &[1, 2, 3, 4]) == Some(4));
+}
